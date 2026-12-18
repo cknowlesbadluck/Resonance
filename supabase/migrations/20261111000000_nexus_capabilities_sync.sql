@@ -31,31 +31,76 @@ CREATE POLICY nexus_capabilities_member_write
 REVOKE ALL ON TABLE public.nexus_capabilities FROM anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.nexus_capabilities TO authenticated;
 
--- The live providers table has (name, type, metadata), not key/category columns.
--- Store a stable provider key in metadata and reuse existing providers by name.
-WITH provider_seed(provider_key, provider_name) AS (
-  VALUES
-    ('build-ios-apps', 'Build iOS Apps'),
-    ('coderabbit', 'CodeRabbit'),
-    ('supabase', 'Supabase'),
-    ('aictrl-dev', 'aictrl.dev'),
-    ('github', 'GitHub'),
-    ('linear', 'Linear'),
-    ('figma', 'Figma'),
-    ('openai-developers', 'OpenAI Developers'),
-    ('brainbase-mcp', 'Brainbase MCP'),
-    ('strengthcode', 'StrengthCode'),
-    ('riqor', 'Riqor'),
-    ('kora', 'Kora')
-)
-INSERT INTO public.providers (name, type, metadata)
-SELECT seed.provider_name, 'integration', jsonb_build_object('key', seed.provider_key)
-FROM provider_seed AS seed
-WHERE NOT EXISTS (
-  SELECT 1 FROM public.providers AS existing
-  WHERE existing.metadata->>'key' = seed.provider_key
-     OR lower(existing.name) = lower(seed.provider_name)
-);
+-- Providers shape reconciliation (#262): the live providers table has
+-- (name, type, metadata), but the checked-in core schema
+-- (20260815000000_resonance_core.sql) has (key, name, category, metadata)
+-- with key/category NOT NULL and no type column. Seeding against only the
+-- live shape made a clean `supabase db reset` fail at this insert. Add the
+-- missing type column, then seed against whichever shape is present. The
+-- stable provider key lives in metadata->>'key' on both shapes, and
+-- existing providers are reused by metadata key or name.
+alter table public.providers add column if not exists type text;
+
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'providers'
+      AND column_name = 'key'
+  ) THEN
+    -- Checked-in shape: key/category are NOT NULL, so populate them too.
+    WITH provider_seed(provider_key, provider_name) AS (
+      VALUES
+        ('build-ios-apps', 'Build iOS Apps'),
+        ('coderabbit', 'CodeRabbit'),
+        ('supabase', 'Supabase'),
+        ('aictrl-dev', 'aictrl.dev'),
+        ('github', 'GitHub'),
+        ('linear', 'Linear'),
+        ('figma', 'Figma'),
+        ('openai-developers', 'OpenAI Developers'),
+        ('brainbase-mcp', 'Brainbase MCP'),
+        ('strengthcode', 'StrengthCode'),
+        ('riqor', 'Riqor'),
+        ('kora', 'Kora')
+    )
+    INSERT INTO public.providers (key, name, category, type, metadata)
+    SELECT seed.provider_key, seed.provider_name, 'integration', 'integration',
+           jsonb_build_object('key', seed.provider_key)
+    FROM provider_seed AS seed
+    WHERE NOT EXISTS (
+      SELECT 1 FROM public.providers AS existing
+      WHERE existing.metadata->>'key' = seed.provider_key
+         OR lower(existing.name) = lower(seed.provider_name)
+    );
+  ELSE
+    -- Live shape: no key/category columns.
+    WITH provider_seed(provider_key, provider_name) AS (
+      VALUES
+        ('build-ios-apps', 'Build iOS Apps'),
+        ('coderabbit', 'CodeRabbit'),
+        ('supabase', 'Supabase'),
+        ('aictrl-dev', 'aictrl.dev'),
+        ('github', 'GitHub'),
+        ('linear', 'Linear'),
+        ('figma', 'Figma'),
+        ('openai-developers', 'OpenAI Developers'),
+        ('brainbase-mcp', 'Brainbase MCP'),
+        ('strengthcode', 'StrengthCode'),
+        ('riqor', 'Riqor'),
+        ('kora', 'Kora')
+    )
+    INSERT INTO public.providers (name, type, metadata)
+    SELECT seed.provider_name, 'integration', jsonb_build_object('key', seed.provider_key)
+    FROM provider_seed AS seed
+    WHERE NOT EXISTS (
+      SELECT 1 FROM public.providers AS existing
+      WHERE existing.metadata->>'key' = seed.provider_key
+         OR lower(existing.name) = lower(seed.provider_name)
+    );
+  END IF;
+END $$;
 
 WITH provider_seed(provider_key, provider_name) AS (
   VALUES
