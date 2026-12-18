@@ -92,10 +92,20 @@ describe("catalog → NexusCapability", () => {
     expect(capabilityPolicyMigration).not.toMatch(/FOR ALL|TO anon/i);
   });
 
-  it("seeds providers against the live name/type/metadata schema", () => {
+  it("seeds providers against both the live and checked-in providers schemas (#262)", () => {
+    // Live shape has (name, type, metadata); the checked-in core schema has
+    // (key, name, category, metadata) with key/category NOT NULL and no type
+    // column. The migration must reconcile both or a clean db reset fails.
+    expect(capabilityMigration).toContain(
+      "alter table public.providers add column if not exists type text",
+    );
+    expect(capabilityMigration).toContain("information_schema.columns");
+    expect(capabilityMigration).toContain("column_name = 'key'");
+    expect(capabilityMigration).toContain(
+      "INSERT INTO public.providers (key, name, category, type, metadata)",
+    );
     expect(capabilityMigration).toContain("INSERT INTO public.providers (name, type, metadata)");
     expect(capabilityMigration).toContain("existing.metadata->>'key'");
-    expect(capabilityMigration).not.toMatch(/providers\s*\(key\s*,\s*name\s*,\s*category\)/i);
     expect(capabilityMigration).not.toMatch(/ON CONFLICT\s*\(key\)/i);
   });
 
